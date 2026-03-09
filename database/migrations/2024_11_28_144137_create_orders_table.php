@@ -16,7 +16,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('user_id')->references('id')->on('users')->onDelete('cascade');
             $table->string('status')->default('in preparation');
-            $table->string('firebase_token')->nullable();
+            // $table->string('firebase_token')->nullable();
             $table->timestamps();
         });
     }

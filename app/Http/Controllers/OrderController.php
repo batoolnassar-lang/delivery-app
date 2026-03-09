@@ -16,26 +16,26 @@ use Kreait\Laravel\Firebase\Facades\Firebase;
 
 class OrderController extends Controller
 {
-    public function sendNotification($order, $message)
-    {
-        $notification = [
-            'title' => 'Order Update',
-            'body' => $message,
-        ];
+    // public function sendNotification($order, $message)
+    // {
+    //     $notification = [
+    //         'title' => 'Order Update',
+    //         'body' => $message,
+    //     ];
 
-        $firebaseToken = $order->firebase_token;
+    //     $firebaseToken = $order->firebase_token;
 
-        if (!$firebaseToken) {
-            $firebaseToken = $order->user->firebase_token;
-        }
+    //     if (!$firebaseToken) {
+    //         $firebaseToken = $order->user->firebase_token;
+    //     }
 
-        if ($firebaseToken) {
-            $firebase = Firebase::getMessaging();
-            $firebase->sendToDevice($firebaseToken, $notification);
-        } else {
-            logger()->error("No firebase token found for order ID: {$order->id}");
-        }
-    }
+    //     if ($firebaseToken) {
+    //         $firebase = Firebase::getMessaging();
+    //         $firebase->sendToDevice($firebaseToken, $notification);
+    //     } else {
+    //         logger()->error("No firebase token found for order ID: {$order->id}");
+    //     }
+    // }
 
 
     public function add_to_order(Request $request, $product_id)
@@ -97,7 +97,7 @@ class OrderController extends Controller
             ->where('market_id', $request->market_id)
             ->decrement('amount', $request->quantity);
 
-        $this->sendNotification($order, "Product '{$product->name}' has been added to your order.");
+            $user->notify(new OrderStatusChanged("Product '{$product->name}' has been added to your order."));
 
         return response()->json([
             'message' => 'Product added to cart successfully',
@@ -112,7 +112,36 @@ class OrderController extends Controller
         ]);
     }
 
-
+    public function show_order()
+    {
+        $user = auth()->user();
+    
+        if (!$user) {
+            return response()->json([
+                'status' => 401,
+                'message' => 'Unauthorized user',
+            ]);
+        }
+    
+        $orders = Order::where('user_id', $user->id)
+            ->with(['products' => function ($query) {
+                $query->select('products.id', 'products.name', 'order_product.quantity', 'order_product.total_cost');
+            }])
+            ->get();
+    
+        if ($orders->isEmpty()) {
+            return response()->json([
+                'status' => 404,
+                'message' => 'No orders found for this user',
+            ]);
+        }
+    
+        return response()->json([
+            'status' => 200,
+            'message' => 'Orders retrieved successfully',
+            'orders' => $orders,
+        ]);
+    }
 
 
 
@@ -132,6 +161,7 @@ class OrderController extends Controller
 
             $user = $order->user;
 
+            $user->notify(new OrderStatusChanged("Your order '{$order->id}' status has been updated to 'in delivery'."));
 
 
             return response()->json([
@@ -140,7 +170,7 @@ class OrderController extends Controller
             ], 400);
         }
 
-        $this->sendNotification($order, "Your order '{$order->id}' status has been updated to 'in delivery'.");
+        // $this->sendNotification($order, "Your order '{$order->id}' status has been updated to 'in delivery'.");
 
         $orderProducts = DB::table('order_product')->where('order_id', $order->id)->get();
         foreach ($orderProducts as $orderProduct) {
@@ -151,10 +181,12 @@ class OrderController extends Controller
 
         $order->update(['status' => 'canceled']);
 
+        
 
-        $this->sendNotification($order, "Your order '{$order->id}' has been canceled.");
+        // $this->sendNotification($order, "Your order '{$order->id}' has been canceled.");
 
         $user = auth()->user();
+        $user->notify(instance: new OrderStatusChanged("Your order '{$order->id}' has been canceled."));
 
         return response()->json([
             'status' => 200,
@@ -166,10 +198,6 @@ class OrderController extends Controller
             ],
         ]);
     }
-
-
-
-
 
     public function modifyOrder(Request $request, $id)
     {
@@ -191,22 +219,15 @@ class OrderController extends Controller
 
         $createdAt = Carbon::parse($order->created_at);
         if ($createdAt->diffInHours(now()) > 2) {
-            $order->update(['status' => 'in delivery']);
-            $user = $order->user;
-
-            $this->sendNotification($order, "Your order '{$order->id}' status has been updated to 'in delivery'.");
-
-
             return response()->json([
-                'order_status' => 'in delivery',
-                'message' => 'Order cannot be modified as it is already in delivery.',
-            ], 400);
+                'status' => 400,
+                'message' => 'Order cannot be modified as it is already past the modification time limit.',
+            ]);
         }
-
+        
         $validator = Validator::make($request->all(), [
-            'address' => 'nullable|string',
             'products' => 'required|array|min:1',
-            'products.*.name' => 'required|string|exists:products,name',
+            'products.*.product_id' => 'required|integer|exists:products,id',
             'products.*.quantity' => 'required|integer|min:1',
         ]);
 
@@ -217,62 +238,51 @@ class OrderController extends Controller
                 'errors' => $validator->errors(),
             ]);
         }
-
-        if ($request->filled('address')) {
-            DB::table('addresses')->updateOrInsert(
-                ['user_id' => $order->user_id],
-                ['location' => $request->address]
-            );
-        }
-
+        
         foreach ($request->products as $productData) {
-            $product = Product::where('name', $productData['name'])->first();
             $existingOrderProduct = DB::table('order_product')
                 ->where('order_id', $order->id)
-                ->where('product_id', $product->id)
+                ->where('product_id', $productData['product_id'])
                 ->first();
 
-            $quantityDifference = $productData['quantity'] - ($existingOrderProduct->quantity ?? 0);
+            if ($existingOrderProduct) {
+                $quantityDifference = $productData['quantity'] - $existingOrderProduct->quantity;
 
-            if ($quantityDifference > 0) {
-                Amount::where('product_id', $product->id)
-                    ->where('market_id', $order->market_id)
-                    ->decrement('amount', $quantityDifference);
-            } else {
-                Amount::where('product_id', $product->id)
-                    ->where('market_id', $order->market_id)
-                    ->increment('amount', abs($quantityDifference));
-            }
+                if ($quantityDifference > 0) {
+                    Amount::where('product_id', $productData['product_id'])
+                        ->where('market_id', $order->market_id)
+                        ->decrement('amount', $quantityDifference);
+                } else {
+                    Amount::where('product_id', $productData['product_id'])
+                        ->where('market_id', $order->market_id)
+                        ->increment('amount', abs($quantityDifference));
+                }
 
-            DB::table('order_product')->updateOrInsert(
-                [
+                DB::table('order_product')->where([
                     'order_id' => $order->id,
-                    'product_id' => $product->id,
-                ],
-                [
+                    'product_id' => $productData['product_id'],
+                ])->update([
                     'quantity' => $productData['quantity'],
-                    'price' => $product->price,
-                    'total_cost' => $product->price * $productData['quantity'],
-                ]
-            );
+                    'total_cost' => $existingOrderProduct->price * $productData['quantity'],
+                ]);
+            }
         }
 
         $order->update(['status' => 'Modified']);
-
-        $this->sendNotification($order, "Your order '{$order->id}' has been modified.");
-
-        $user = User::find($order->user_id);
-
-
-
-        $orderDetails = $order->load(['products' => function ($query) {
-            $query->select('products.id', 'products.name', 'order_product.quantity', 'order_product.total_cost');
-        }]);
+        $updatedProducts = DB::table('order_product')
+            ->where('order_id', $order->id)
+            ->get();
+            $user = User::find($order->user_id);
+            $user->notify(instance: new OrderStatusChanged("Your order '{$order->id}' has been modified."));
+    
+        // $this->sendNotification($order, "Your order '{$order->id}' has been modified.");
 
         return response()->json([
             'status' => 200,
-            'message' => 'Order modified successfully',
-            'order' => $orderDetails->products,
+            'message' => 'Order quantity modified successfully',
+            'products' => $updatedProducts,
         ]);
     }
+
+
 }

@@ -9,7 +9,7 @@ class Order extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'status', 'quantity', 'address'];
+    protected $fillable = ['user_id', 'status'];
 
     protected $hidden = [
         'created_at',
@@ -25,5 +25,4 @@ class Order extends Model
     {
         return $this->belongsTo(User::class);
     }
-
 }

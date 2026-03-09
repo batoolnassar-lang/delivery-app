@@ -1,23 +1,21 @@
 <?php
 
+
 namespace App\Providers;
 
+use App\Services\FcmService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
-    public function register(): void
+    public function register()
     {
-        //
+        $this->app->bind(FcmService::class, function ($app) {
+            return new FcmService();
+        });
     }
 
-    /**
-     * Bootstrap any application services.
-     */
-    public function boot(): void
+    public function boot()
     {
         //
     }

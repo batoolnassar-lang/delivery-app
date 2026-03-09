@@ -16,11 +16,18 @@ class UserController extends Controller
             'first_name' => 'required|string',
             'last_name' => 'required|string',
             'phone_number' => 'required|unique:users,phone_number',
-            'password' => 'required|min:8|confirmed'
+            'password' => 'required|min:8|confirmed',
+            'verified_code'=> 'required|integer'
         ], [
             'phone_number.unique' => 'phone_number is not unique'
         ]);
 
+        if ($request->verified_code != 12345) {
+            return response()->json([
+                'status' => 400,
+                'message' => 'The verification code is invalid or does not match.',
+            ], 400);
+        }
         $user = User::create([
             'first_name' => $request->first_name,
             'last_name' => $request->last_name,

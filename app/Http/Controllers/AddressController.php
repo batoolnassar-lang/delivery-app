@@ -49,5 +49,5 @@ class AddressController extends Controller
             'address' => $address,
         ]);
     }
-    }
+}
 

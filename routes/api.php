@@ -93,3 +93,9 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('search', [SearchController::class, 'search']);
 });
+
+
+Route::middleware('auth:sanctum')
+->get('/notifications', [NotificationController::class, 'getUserNotifications']);
+
+// Route::post('/send-notification', [NotificationController::class, 'sendNotification']);
